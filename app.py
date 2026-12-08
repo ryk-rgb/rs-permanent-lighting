@@ -686,7 +686,7 @@ def dashboard():
           <form method=post action="/property/{{p.id}}/auto-verify" style="display:inline"><button type=submit style="padding:5px 8px;font-size:11px">AI Verify</button></form><a class="btn" href="/property/{{p.id}}/verify-photo" style="padding:5px 8px;font-size:11px">Review</a><a class="btn green" href="/p/{{p.token}}?src=preview" target="_blank" style="padding:5px 8px;font-size:11px">Preview Landing Page</a>
         </div>
       {% endif %}
-    </td><td>{{"✓" if p.has_original else "—"}}</td><td>{{"✓" if p.has_mockup else "—"}}</td><td><span class="badge">{{p.status}}</span></td><td>{{p.scans}}</td><td>{{("$%.0f"|format(p.quote_amount)) if p.quote_amount else "—"}}</td><td><form method=post action="/property/{{p.id}}/delete" onsubmit="return confirm('Delete {{p.address|e}}? This cannot be undone.');"><button type=submit style="background:#b42318;color:white;border:0;border-radius:8px;padding:8px 10px;font-weight:700;cursor:pointer">Delete</button></form></td></tr>{% endfor %}
+    </td><td>{{"✓" if p.has_original else "—"}}</td><td>{% if p.has_mockup %}<a href="/property/{{p.id}}#mockup-review">View mockup</a>{% else %}—{% endif %}</td><td><span class="badge">{{p.status}}</span>{% if p.has_mockup and p.status=="REVIEW" %}<div style="margin-top:6px"><a class="btn green" href="/property/{{p.id}}#mockup-review">Review &amp; approve</a></div>{% endif %}</td><td>{{p.scans}}</td><td>{{("$%.0f"|format(p.quote_amount)) if p.quote_amount else "—"}}</td><td><form method=post action="/property/{{p.id}}/delete" onsubmit="return confirm('Delete {{p.address|e}}? This cannot be undone.');"><button type=submit style="background:#b42318;color:white;border:0;border-radius:8px;padding:8px 10px;font-weight:700;cursor:pointer">Delete</button></form></td></tr>{% endfor %}
     </tbody></table></div>
     <script>
     function printTwoSelected(){
@@ -1369,8 +1369,8 @@ def property_detail(pid):
         <p class=muted>The app automatically tries ATTOM after you add an address. This button retries the licensed-photo lookup.</p>
         <form method=post enctype=multipart/form-data><input type=hidden name=action value=upload_original><input type=file name=image accept="image/*" required><button>Upload real photo manually</button></form>
       </div>
-      <div class=card><h3>2. Lighting mockup</h3>
-        {% if p.mockup_image %}<img class=thumb src="/media/{{p.id}}/mockup">{% else %}<p class=muted>No mockup yet.</p>{% endif %}
+      <div class=card id="mockup-review"><h3>2. Lighting mockup</h3>
+        {% if p.mockup_image %}<img class=thumb src="/media/{{p.id}}/mockup"><div style="margin:12px 0"><b>Mockup status: {{p.status}}</b>{% if p.status!="APPROVED" %}<form method=post action="/property/{{p.id}}/approve-mockup" style="margin-top:8px"><button class=green type=submit>✓ Approve Mockup</button></form><p class=muted>Approve after comparing the mockup with the real house photo.</p>{% else %}<p style="color:#176b2c;font-weight:bold">✓ Approved</p>{% endif %}</div>{% else %}<p class=muted>No mockup yet.</p>{% endif %}
         <form method=post enctype=multipart/form-data><input type=hidden name=action value=upload_mockup><input type=file name=image accept="image/*" required><button>Upload mockup</button></form>
         <form method=post action="/property/{{p.id}}/generate" style="margin-top:10px" onsubmit="var b=this.querySelector('button'); b.textContent='Generating AI mockup…'; b.disabled=true;"><button type=submit class=green>Generate AI mockup</button></form>{% if not p.original_image %}<p class=muted style="margin-top:8px">A real house photo must be uploaded before AI generation can start.</p>{% endif %}
       </div>
@@ -1388,12 +1388,33 @@ def property_detail(pid):
         <button class=green>Save</button></form></div>
       <div class=card><h3>4. QR + postcard</h3>
         <img src="/qr/{{p.token}}.png" style="width:180px;height:180px"><p class=muted style="word-break:break-all">{{public_url}}</p>
-        <a class=btn href="/postcard/{{p.id}}" target=_blank>Open 6×9 postcard</a>
+        <a class=btn href="/postcard/{{p.id}}" target=_blank>Open postcard print sheet</a>
       </div>
     </div>
     """
     return page(p["address"],body,p=p,public_url=public_url,price_per_ft=LIGHTING_PRICE_PER_FT,minimum_price=LIGHTING_MINIMUM_PRICE)
 
+
+@app.post("/property/<int:pid>/approve-mockup")
+@auth_required
+def approve_mockup(pid):
+    c=db(); cur=c.cursor()
+    try:
+        cur.execute("SELECT id,(mockup_image IS NOT NULL) AS has_mockup FROM properties WHERE id=%s",(pid,))
+        p=cur.fetchone()
+        if not p:
+            return "Not found",404
+        if not p["has_mockup"]:
+            flash("Generate a mockup before approving.")
+        else:
+            cur.execute("UPDATE properties SET status='APPROVED' WHERE id=%s AND mockup_image IS NOT NULL",(pid,))
+            c.commit()
+            flash("Mockup approved.")
+    except Exception:
+        c.rollback(); flash("Approval could not be saved. Please retry.")
+    finally:
+        c.close()
+    return redirect(url_for("property_detail",pid=pid)+"#mockup-review")
 
 @app.post("/property/<int:pid>/fetch-photo")
 @auth_required
