@@ -1802,7 +1802,7 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
     <div class="address">CURRENT RESIDENT<br>{{prop.address}}<br>{{prop.city}}, {{prop.state}} {{prop.zip}}</div>
   </div>
 </section>
-{% endfor %
+{% endfor %}
 </div>
 <script>
 (function(){
