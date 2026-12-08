@@ -1738,12 +1738,13 @@ def postcard(pid):
 <meta charset=utf-8>
 <title>RS Permanent Lighting Postcard Sheet</title>
 <style>
-@page{size:8.5in 11in;margin:0}
+@page{size:letter portrait;margin:0}
 *{box-sizing:border-box;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
 html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-family:Arial,Helvetica,sans-serif;background:white}
-.sheet{width:8.5in;height:11in;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;background:white;overflow:hidden}
-.postcard{width:8.5in;height:5.5in;position:relative;overflow:hidden;background:#073d5b;color:white;flex:0 0 5.5in}
-.postcard:first-child{border-bottom:1px dashed #777}
+.sheet{width:612pt;height:792pt;position:relative;background:white;overflow:hidden}
+.postcard{width:612pt;height:396pt;position:absolute;left:0;overflow:hidden;background:#073d5b;color:white;margin:0;padding:0;border:0}
+.postcard:first-child{top:0}
+.postcard:nth-child(2){top:396pt}
 .photo{position:absolute;inset:0;width:8.5in;height:5.5in;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
 .shade{position:absolute;inset:0;background:
   linear-gradient(90deg,rgba(0,34,54,.20) 0%,rgba(0,34,54,.10) 30%,rgba(0,0,0,0) 58%,rgba(0,0,0,.02) 100%),
@@ -1760,9 +1761,12 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .contact{position:absolute;left:.36in;bottom:.28in;font-size:.11in;font-weight:700;text-shadow:0 2px 4px rgba(0,0,0,.8)}
 .address{position:absolute;right:.35in;top:.22in;max-width:2.6in;font-size:.10in;font-weight:700;line-height:1.18;color:#000;text-align:right;background:#fff;padding:.07in .09in;border-radius:7px;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.18)}
 @media print{
-  html,body,.sheet{width:8.5in!important;height:11in!important;margin:0!important;padding:0!important;overflow:hidden!important}
-  .postcard{width:8.5in!important;height:5.5in!important;page-break-inside:avoid!important;break-inside:avoid!important}
-  .photo{width:8.5in!important;height:5.5in!important}
+  html,body,.sheet{width:612pt!important;height:792pt!important;margin:0!important;padding:0!important;border:0!important;overflow:hidden!important}
+  .sheet{position:relative!important;break-inside:avoid!important}
+  .postcard{position:absolute!important;left:0!important;width:612pt!important;height:396pt!important;margin:0!important;padding:0!important;border:0!important;break-inside:avoid!important}
+  .postcard:first-child{top:0!important}
+  .postcard:nth-child(2){top:396pt!important}
+  .photo{width:100%!important;height:100%!important}
 }
 </style>
 </head>
