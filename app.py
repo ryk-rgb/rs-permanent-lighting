@@ -1746,7 +1746,8 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .postcard:first-child{top:var(--offset-y,2mm)}
 .postcard:nth-child(2){top:calc(396pt + var(--offset-y,2mm))}
 .sheet::after{content:"";position:absolute;left:0;right:0;top:calc(396pt + var(--offset-y,2mm) - 3mm);height:6mm;background:#fff;z-index:20;pointer-events:none}
-.photo{position:absolute;inset:0;width:8.5in;height:5.5in;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
+.marketing{position:absolute;left:0;top:0;bottom:0;width:5.5in;overflow:hidden;background:#073d5b}
+.photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
 .shade{position:absolute;inset:0;background:
   linear-gradient(90deg,rgba(0,34,54,.20) 0%,rgba(0,34,54,.10) 30%,rgba(0,0,0,0) 58%,rgba(0,0,0,.02) 100%),
   linear-gradient(0deg,rgba(0,0,0,.03),rgba(0,0,0,0) 42%)}
@@ -1755,12 +1756,14 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .headline span{color:#9acb3b}
 .sub{position:absolute;left:.36in;top:1.85in;width:3.4in;font-size:.16in;font-weight:600;line-height:1.25;text-shadow:0 1px 2px rgba(0,0,0,.35)}
 .benefit{position:absolute;left:.36in;top:2.55in;width:3.8in;font-size:.12in;line-height:1.35;color:#f8fbfc;text-shadow:0 1px 2px rgba(0,0,0,.30)}
-.qrbox{position:absolute;right:.35in;bottom:.28in;width:2.05in;background:rgba(255,255,255,.97);color:#073d5b;border:3px solid #9acb3b;border-radius:10px;padding:.07in;display:flex;gap:.07in;align-items:center;box-shadow:0 3px 10px rgba(0,0,0,.25)}
+.qrbox{position:absolute;right:.24in;bottom:.32in;width:2.05in;background:rgba(255,255,255,.97);color:#073d5b;border:3px solid #9acb3b;border-radius:10px;padding:.07in;display:flex;gap:.07in;align-items:center;box-shadow:0 3px 10px rgba(0,0,0,.25)}
 .qrbox img{width:.72in;height:.72in;flex:0 0 auto}
 .qrtext{font-size:.078in;line-height:1.2}
 .qrtext b{font-size:.10in;display:block;margin-bottom:.02in}
-.contact{position:absolute;left:.36in;bottom:.28in;font-size:.11in;font-weight:700;text-shadow:0 2px 4px rgba(0,0,0,.8)}
-.address{position:absolute;right:.35in;top:.22in;max-width:2.6in;font-size:.10in;font-weight:700;line-height:1.18;color:#000;text-align:right;background:#fff;padding:.07in .09in;border-radius:7px;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.contact{position:absolute;left:.36in;bottom:.38in;font-size:.11in;font-weight:700;text-shadow:0 2px 4px rgba(0,0,0,.8)}
+.mail-panel{position:absolute;right:0;top:0;bottom:0;width:3in;background:white;color:black;border-left:1px solid #ddd}
+.stamp{position:absolute;top:.30in;right:.30in;width:1.25in;height:1.25in;border:1px solid #999;display:flex;align-items:center;justify-content:center;text-align:center;font-size:9pt;color:#777;line-height:1.2}
+.address{position:absolute;left:.20in;right:.25in;bottom:.95in;font-size:12pt;line-height:1.4;font-weight:500;color:#000;text-align:left;overflow-wrap:break-word}
 @media screen{html,body{height:auto;min-height:100%;width:auto;background:#e9edf0}.sheet{margin:18px auto;box-shadow:0 2px 12px #aab4ba}.print-controls{position:sticky;top:0;z-index:10;background:white;padding:12px;text-align:center;border-bottom:1px solid #ccd5dc;font-size:14px}.print-controls button{padding:8px 14px;margin:4px;cursor:pointer}.print-controls input{width:80px;padding:8px}.print-controls p{margin:6px 0}}
 @media print{
   .print-controls{display:none!important}
@@ -1779,6 +1782,7 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 {% for item in items %}
 {% set prop=item.p %}
 <section class="postcard">
+  <div class="marketing">
   {% if prop.mockup_image or prop.original_image %}
     <img class="photo" src="/media/{{prop.id}}/{{item.kind}}">
   {% endif %}
@@ -1787,14 +1791,18 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
   <div class="headline">YES — THAT'S<br><span>YOUR</span> HOUSE.</div>
   <div class="sub">See what permanent lighting could look like on your home.</div>
   <div class="benefit">Elegant year-round lighting for holidays, game days, special occasions, and everyday curb appeal.</div>
-  <div class="address">{{prop.address}}<br>{{prop.city}}<br>{{prop.state}}<br>{{prop.zip}}</div>
   <div class="contact">Call or Text {{phone}}</div>
   <div class="qrbox">
     <img src="/qr/{{prop.token}}.png" alt="Property QR code">
     <div class="qrtext"><b>SCAN FOR PRICING</b>Request your custom estimate</div>
   </div>
+  </div>
+  <div class="mail-panel">
+    <div class="stamp">PLACE<br>STAMP HERE</div>
+    <div class="address">CURRENT RESIDENT<br>{{prop.address}}<br>{{prop.city}}, {{prop.state}} {{prop.zip}}</div>
+  </div>
 </section>
-{% endfor %}
+{% endfor %
 </div>
 <script>
 (function(){
