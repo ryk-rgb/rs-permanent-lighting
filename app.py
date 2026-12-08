@@ -1745,6 +1745,7 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .postcard{width:612pt;height:396pt;position:absolute;left:0;overflow:hidden;background:#073d5b;color:white;margin:0;padding:0;border:0}
 .postcard:first-child{top:var(--offset-y,2mm)}
 .postcard:nth-child(2){top:calc(396pt + var(--offset-y,2mm))}
+.sheet::after{content:"";position:absolute;left:0;right:0;top:calc(396pt + var(--offset-y,2mm) - 3mm);height:6mm;background:#fff;z-index:20;pointer-events:none}
 .photo{position:absolute;inset:0;width:8.5in;height:5.5in;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
 .shade{position:absolute;inset:0;background:
   linear-gradient(90deg,rgba(0,34,54,.20) 0%,rgba(0,34,54,.10) 30%,rgba(0,0,0,0) 58%,rgba(0,0,0,.02) 100%),
