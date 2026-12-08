@@ -544,7 +544,7 @@ def _extract_photo_urls(obj):
         if u not in dedup: dedup.append(u)
     return dedup
 
-def fetch_attom_photo_for_property(pid):
+def fetch_attom_photo_for_property(pid,automatic=False):
     p=get_property(pid)
     if not p:
         return False, "Property not found."
@@ -557,7 +557,7 @@ def fetch_attom_photo_for_property(pid):
         "https://api.gateway.attomdata.com/propertyapi/v1.0.0/property/id",
         params={"address":full_address},
         headers={"apikey":ATTOM_API_KEY,"Accept":"application/json"},
-        timeout=30
+        timeout=6 if automatic else 30
     )
     if not r.ok:
         return False, f"ATTOM address match failed ({r.status_code})."
@@ -578,7 +578,7 @@ def fetch_attom_photo_for_property(pid):
 
     headers={"Accept":"application/json", ATTOM_SLIPSTREAM_AUTH_HEADER:f"{ATTOM_SLIPSTREAM_AUTH_PREFIX}{ATTOM_SLIPSTREAM_TOKEN}"}
     params={"market":ATTOM_SLIPSTREAM_MARKET,"address":full_address}
-    lr=requests.get(ATTOM_SLIPSTREAM_URL,params=params,headers=headers,timeout=45)
+    lr=requests.get(ATTOM_SLIPSTREAM_URL,params=params,headers=headers,timeout=7 if automatic else 45)
     if not lr.ok:
         return False, f"ATTOM Slipstream lookup failed ({lr.status_code}). Check your MLS/photo entitlement and credentials."
 
@@ -587,7 +587,7 @@ def fetch_attom_photo_for_property(pid):
         return False, "ATTOM matched the property but did not return a licensed listing photo for this address."
 
     # Prefer the first image returned by the listing feed; user must still visually verify the front exterior.
-    ir=requests.get(urls[0],timeout=45)
+    ir=requests.get(urls[0],timeout=7 if automatic else 45)
     if not ir.ok:
         return False, "ATTOM returned a photo URL, but the image download failed."
     mime=ir.headers.get("Content-Type","image/jpeg").split(";")[0]
@@ -646,7 +646,7 @@ def health():
 def dashboard():
     campaign="past_clients" if request.args.get("campaign")=="past_clients" else "prospects"
     c=db(); cur=c.cursor()
-    cur.execute("SELECT id,address,city,state,zip,owner_name,status,scans,mailed,quote_amount,token,photo_verify_status,(original_image IS NOT NULL) AS has_original,(mockup_image IS NOT NULL) AS has_mockup FROM properties WHERE id >= %s AND campaign=%s ORDER BY id",(ACTIVE_MIN_PROPERTY_ID,campaign))
+    cur.execute("SELECT id,address,city,state,zip,owner_name,status,scans,mailed,quote_amount,token,photo_verify_status,photo_verify_note,(original_image IS NOT NULL) AS has_original,(mockup_image IS NOT NULL) AS has_mockup FROM properties WHERE id >= %s AND campaign=%s ORDER BY id",(ACTIVE_MIN_PROPERTY_ID,campaign))
     rows=cur.fetchall()
     cur.execute("SELECT COUNT(*) n FROM leads l JOIN properties p ON p.id=l.property_id WHERE p.campaign=%s",(campaign,)); leads=cur.fetchone()["n"]
     try:
@@ -675,8 +675,9 @@ def dashboard():
       <a class="card stat" href="/leads?campaign={{campaign}}" style="text-decoration:none;color:inherit">Leads<strong>{{s.leads}}</strong></a>
     </div>
     <div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
-      <h2 style="margin:0">{{"Past RS Inspections clients" if campaign=="past_clients" else "New prospect campaign"}}</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/list/photo-issues?campaign={{campaign}}" style="background:#fff4d6;border:1px solid #efd27a;color:#825500">⚠ Review Problem Photos</a><button class="btn" id="bulkVerifyBtn" type="button" onclick="verifyAllPhotos()">Verify All Photos</button><button class="btn green" id="bulkMockupBtn" type="button" onclick="generateAllMockups()">Generate All Mockups</button><button class="btn green" type="button" onclick="printTwoSelected()">Print 2 Selected</button><a class="btn" href="/photo-queue?campaign={{campaign}}">Needs photo queue</a>{% if campaign=="past_clients" %}<a class="btn green" href="/import-past-clients">Import clients CSV</a>{% else %}<a class="btn" href="/import-csv">Import address + photos CSV</a><a class="btn green" href="/add">+ Add property</a>{% endif %}</div>
+      <h2 style="margin:0">{{"Past RS Inspections clients" if campaign=="past_clients" else "New prospect campaign"}}</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/list/photo-issues?campaign={{campaign}}" style="background:#fff4d6;border:1px solid #efd27a;color:#825500">⚠ Review Problem Photos</a><button class="btn" id="bulkVerifyBtn" type="button" onclick="verifyAllPhotos()">Verify All Photos</button><button class="btn green" id="bulkMockupBtn" type="button" onclick="generateAllMockups()">Generate All Mockups</button><button class="btn green" type="button" onclick="printTwoSelected()">Print 2 Selected</button><a class="btn" href="/photo-queue?campaign={{campaign}}">Needs photo queue</a>{% if campaign=="past_clients" %}<a class="btn green" href="/import-past-clients">Import clients CSV</a><button class="btn green" id="autoPhotoBtn" type="button" onclick="findPastClientPhotos()">Find all missing photos</button>{% else %}<a class="btn" href="/import-csv">Import address + photos CSV</a><a class="btn green" href="/add">+ Add property</a>{% endif %}</div>
     </div></div>
+    {% if campaign=="past_clients" %}<div class="card" id="photoProgress" style="display:none" aria-live="polite"></div>{% endif %}
     <div class="card" style="overflow:auto;padding:0"><table><thead><tr><th>Print</th><th>#</th><th>Property</th><th>Photo</th><th>Mockup</th><th>Status</th><th>Scans</th><th>Quote</th><th></th></tr></thead><tbody>
     {% for p in rows %}<tr><td><input type="checkbox" class="print-pick" value="{{p.id}}" style="width:18px;height:18px"></td><td>{{p.id}}</td><td>
       <a href="/property/{{p.id}}"><b>{{p.address}}</b></a><br>{% if p.owner_name %}<b>{{p.owner_name}}</b><br>{% endif %}
@@ -695,9 +696,36 @@ def dashboard():
           <form method=post action="/property/{{p.id}}/auto-verify" style="display:inline"><button type=submit style="padding:5px 8px;font-size:11px">AI Verify</button></form><a class="btn" href="/property/{{p.id}}/verify-photo" style="padding:5px 8px;font-size:11px">Review</a><a class="btn green" href="/p/{{p.token}}?src=preview" target="_blank" style="padding:5px 8px;font-size:11px">Preview Landing Page</a>
         </div>
       {% endif %}
-    </td><td>{{"✓" if p.has_original else "—"}}</td><td>{% if p.has_mockup %}<a href="/property/{{p.id}}#mockup-review">View mockup</a>{% else %}—{% endif %}</td><td><span class="badge">{{p.status}}</span>{% if p.has_mockup and p.status=="REVIEW" %}<div style="margin-top:6px"><a class="btn green" href="/property/{{p.id}}#mockup-review">Review &amp; approve</a></div>{% endif %}</td><td>{{p.scans}}</td><td>{{("$%.0f"|format(p.quote_amount)) if p.quote_amount else "—"}}</td><td><form method=post action="/property/{{p.id}}/delete" onsubmit="return confirm('Delete {{p.address|e}}? This cannot be undone.');"><button type=submit style="background:#b42318;color:white;border:0;border-radius:8px;padding:8px 10px;font-weight:700;cursor:pointer">Delete</button></form></td></tr>{% endfor %}
+    {% if campaign=="past_clients" and p.photo_verify_note %}<div class="muted">{{p.photo_verify_note}}</div>{% endif %}</td><td>{{"✓" if p.has_original else "—"}}</td><td>{% if p.has_mockup %}<a href="/property/{{p.id}}#mockup-review">View mockup</a>{% else %}—{% endif %}</td><td><span class="badge">{{p.status}}</span>{% if p.has_mockup and p.status=="REVIEW" %}<div style="margin-top:6px"><a class="btn green" href="/property/{{p.id}}#mockup-review">Review &amp; approve</a></div>{% endif %}</td><td>{{p.scans}}</td><td>{{("$%.0f"|format(p.quote_amount)) if p.quote_amount else "—"}}</td><td><form method=post action="/property/{{p.id}}/delete" onsubmit="return confirm('Delete {{p.address|e}}? This cannot be undone.');"><button type=submit style="background:#b42318;color:white;border:0;border-radius:8px;padding:8px 10px;font-weight:700;cursor:pointer">Delete</button></form></td></tr>{% endfor %}
     </tbody></table></div>
     <script>
+    {% if campaign=="past_clients" %}
+    async function findPastClientPhotos(){
+      const btn=document.getElementById('autoPhotoBtn'), box=document.getElementById('photoProgress');
+      if(btn.disabled)return;
+      btn.disabled=true; box.style.display='block';
+      const ids=[{% for p in rows %}{% if not p.has_original and not p.has_mockup %}{{p.id}},{% endif %}{% endfor %}];
+      const size=Math.ceil(ids.length/4)||1; let found=0,failed=0,done=0;
+      if(!ids.length){box.textContent='No missing photos in this campaign.';btn.disabled=false;return;}
+      for(let start=0;start<ids.length;start+=size){
+        for(const id of ids.slice(start,start+size)){
+          box.textContent='Batch '+(Math.floor(start/size)+1)+' of up to 4 · Checking '+(done+1)+' of '+ids.length+' · Found '+found+' · Unavailable '+failed+'. Keep this tab open.';
+          try{
+            const response=await fetch('/property/'+id+'/auto-find-photo',{method:'POST',credentials:'same-origin'});
+            const result=await response.json();
+            if(response.ok && result.found)found++;else failed++;
+          }catch(e){failed++;}
+          done++;
+        }
+      }
+      box.textContent='Finished: '+found+' photos retrieved; '+failed+' unavailable or need another source. Refresh to see the updated records. Review photo and marketing rights before mockups.';
+      btn.disabled=false;
+    }
+    if(new URLSearchParams(location.search).get('auto_photos')==='1'){
+      history.replaceState(null,'','/?campaign=past_clients');
+      findPastClientPhotos();
+    }
+    {% endif %}
     function printTwoSelected(){
       const ids=[...document.querySelectorAll('.print-pick:checked')].map(x=>x.value);
       if(ids.length!==2){alert('Select exactly two properties to print.');return;}
@@ -1085,7 +1113,7 @@ def import_past_clients():
                 added+=1
             c.commit()
             flash(f"Past clients imported: {added}; skipped invalid or duplicate rows: {skipped}. Add and verify authorized exterior photos before generating mockups.")
-            return redirect(url_for("dashboard",campaign="past_clients"))
+            return redirect(url_for("dashboard",campaign="past_clients",auto_photos=1))
         except Exception as e:
             if c: c.rollback()
             flash("Import failed: "+str(e))
@@ -1412,6 +1440,54 @@ def select_listing_photo(pid,number):
         flash("Photo not changed: "+str(e))
     return redirect(url_for("property_detail",pid=pid)+"#photo-candidates")
 
+@app.post("/property/<int:pid>/auto-find-photo")
+@auth_required
+def auto_find_past_photo(pid):
+    p=get_property(pid)
+    if not p or p["campaign"]!="past_clients": return {"found":False,"message":"Not found"},404
+    if p["original_image"] is not None or p["mockup_image"] is not None:
+        return {"found":True,"message":"Existing image preserved"}
+    note="No direct image URL; a licensed address-to-photo feed is needed."
+    candidates=listing_candidates(p)
+    if candidates:
+        candidate=candidates[0][1]
+        try:
+            from PIL import Image
+            import time
+            started=time.monotonic()
+            with requests.get(candidate,headers={"User-Agent":"Mozilla/5.0"},timeout=(4,6),stream=True,allow_redirects=False) as resp:
+                if resp.status_code!=200: raise ValueError("Photo provider returned HTTP "+str(resp.status_code))
+                data=bytearray()
+                for chunk in resp.iter_content(65536):
+                    data.extend(chunk)
+                    if len(data)>15*1024*1024 or time.monotonic()-started>12: raise ValueError("Photo exceeds download limits")
+            with Image.open(io.BytesIO(data)) as im:
+                mime=Image.MIME.get(im.format)
+                if mime not in ("image/jpeg","image/png","image/webp"): raise ValueError("Unsupported photo format")
+                im.verify()
+            c=db()
+            try:
+                cur=c.cursor()
+                cur.execute("UPDATE properties SET original_image=%s,original_mime=%s,image_license_ok=FALSE,status='READY_FOR_MOCKUP',photo_verify_status='NEEDS_REVIEW',photo_verify_note=%s WHERE id=%s AND original_image IS NULL AND mockup_image IS NULL",(bytes(data),mime,"Direct URL retrieved; confirm correct front exterior and marketing rights.",pid))
+                c.commit()
+            finally:c.close()
+            return {"found":True,"message":"Retrieved direct image; review required"}
+        except Exception as e:
+            note="Direct image unavailable: "+str(e)[:180]
+    elif ATTOM_API_KEY and ATTOM_SLIPSTREAM_URL and ATTOM_SLIPSTREAM_TOKEN:
+        try:
+            ok,note=fetch_attom_photo_for_property(pid,automatic=True)
+            if ok:return {"found":True,"message":note}
+        except Exception:
+            note="Licensed photo lookup failed; retry or use another authorized source."
+    c=db()
+    try:
+        cur=c.cursor()
+        cur.execute("UPDATE properties SET photo_verify_note=%s WHERE id=%s AND original_image IS NULL",(note,pid))
+        c.commit()
+    finally:c.close()
+    return {"found":False,"message":note}
+
 @app.post("/property/<int:pid>/save-photo-link")
 @auth_required
 def save_photo_link(pid):
@@ -1601,6 +1677,10 @@ def generate_mockup(pid):
     if not p or p["original_image"] is None:
         flash("Upload the real house photo first.")
         if request.headers.get("X-Bulk-Generate"): return "Missing source photo",400
+        return redirect(url_for("property_detail",pid=pid))
+    if p.get("campaign")=="past_clients" and (not p["image_license_ok"] or p["photo_verify_status"]!="VERIFIED"):
+        flash("Verify the front exterior and confirm marketing permission before generating a past-client mockup.")
+        if request.headers.get("X-Bulk-Generate"): return "Photo review required",400
         return redirect(url_for("property_detail",pid=pid))
     if not OPENAI_API_KEY:
         flash("OPENAI_API_KEY is not configured on Render.")
