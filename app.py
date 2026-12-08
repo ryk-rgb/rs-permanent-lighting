@@ -1081,7 +1081,7 @@ def import_past_clients():
                 cur.execute("SELECT id FROM properties WHERE campaign='past_clients' AND LOWER(address)=LOWER(%s) AND zip=%s AND LOWER(owner_name)=LOWER(%s) LIMIT 1",(street,zip_code,name))
                 if cur.fetchone():
                     skipped+=1; continue
-                cur.execute("INSERT INTO properties(address,city,state,zip,owner_name,token,campaign,image_source,listing_url,photo_verify_note) VALUES(%s,%s,%s,%s,%s,%s,'past_clients',%s,%s,%s)",(street,city,state,zip_code,name,secrets.token_urlsafe(18),row.get("photo url",""),row.get("verified listing",""),row.get("photo status","")))
+                cur.execute("INSERT INTO properties(address,city,state,zip,owner_name,token,campaign,image_source,listing_url,photo_verify_note) VALUES(%s,%s,%s,%s,%s,%s,'past_clients',%s,%s,%s)",(street,city,state,zip_code,name,secrets.token_urlsafe(18),row.get("photo url") or row.get("photo_url",""),row.get("verified listing") or row.get("verified_listing",""),row.get("photo status") or row.get("photo_status","")))
                 added+=1
             c.commit()
             flash(f"Past clients imported: {added}; skipped invalid or duplicate rows: {skipped}. Add and verify authorized exterior photos before generating mockups.")
@@ -1412,6 +1412,30 @@ def select_listing_photo(pid,number):
         flash("Photo not changed: "+str(e))
     return redirect(url_for("property_detail",pid=pid)+"#photo-candidates")
 
+@app.post("/property/<int:pid>/save-photo-link")
+@auth_required
+def save_photo_link(pid):
+    from urllib.parse import urlsplit
+    p=get_property(pid)
+    if not p or p["campaign"]!="past_clients": return "Not found",404
+    url=request.form.get("photo_url","").strip()
+    try:
+        u=urlsplit(url)
+        if u.scheme!="https" or u.netloc not in ("photos.zillowstatic.com","ssl.cdn-redfin.com") or len(url)>2048:
+            raise ValueError("Use a direct HTTPS Zillow or Redfin image URL.")
+        if url not in [v for _,v in listing_candidates(p)]:
+            c=db()
+            try:
+                cur=c.cursor()
+                cur.execute("UPDATE properties SET image_source_3=%s WHERE id=%s",(url,pid))
+                c.commit()
+            finally:
+                c.close()
+        flash("Candidate saved. Review the image and choose Use This Photo only if authorized.")
+    except Exception as e:
+        flash(str(e))
+    return redirect(url_for("property_detail",pid=pid)+"#photo-candidates")
+
 @app.route("/property/<int:pid>",methods=["GET","POST"])
 @auth_required
 def property_detail(pid):
@@ -1470,6 +1494,10 @@ def property_detail(pid):
           {% else %}<p class=muted>No saved listing photo alternatives. You can upload a photo manually below.</p>{% endfor %}
           </div>
           {% if p.listing_url %}<p><a href="{{p.listing_url}}" target="_blank" rel="noopener noreferrer">Open property listing</a></p>{% endif %}
+          {% if p.campaign=="past_clients" %}
+          <p><a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q={{('site:zillow.com/homedetails/ '+p.address+' '+p.city+' '+p.state+' '+p.zip)|urlencode}}">Find on Zillow</a> <a class="btn" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q={{('site:redfin.com '+p.address+' '+p.city+' '+p.state+' '+p.zip)|urlencode}}">Find on Redfin</a></p>
+          <form method="post" action="/property/{{p.id}}/save-photo-link"><label>Direct exterior photo URL (Zillow or Redfin)</label><input name="photo_url" type="url" required><button class="green">Save photo candidate</button></form>
+          {% endif %}
           <a class="btn" href="/property/{{p.id}}/verify-photo">Verify Against Street View</a>
         </div>
         <div style="margin:12px 0;padding:12px;border:1px solid #d9e3e8;border-radius:10px;background:#f8fafb">
