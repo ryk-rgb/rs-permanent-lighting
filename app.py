@@ -1743,8 +1743,8 @@ def postcard(pid):
 html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-family:Arial,Helvetica,sans-serif;background:white}
 .sheet{width:612pt;height:792pt;position:relative;background:white;overflow:hidden}
 .postcard{width:612pt;height:396pt;position:absolute;left:0;overflow:hidden;background:#073d5b;color:white;margin:0;padding:0;border:0}
-.postcard:first-child{top:0}
-.postcard:nth-child(2){top:396pt}
+.postcard:first-child{top:var(--offset-y,0mm)}
+.postcard:nth-child(2){top:calc(396pt + var(--offset-y,0mm))}
 .photo{position:absolute;inset:0;width:8.5in;height:5.5in;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
 .shade{position:absolute;inset:0;background:
   linear-gradient(90deg,rgba(0,34,54,.20) 0%,rgba(0,34,54,.10) 30%,rgba(0,0,0,0) 58%,rgba(0,0,0,.02) 100%),
@@ -1760,17 +1760,20 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .qrtext b{font-size:.10in;display:block;margin-bottom:.02in}
 .contact{position:absolute;left:.36in;bottom:.28in;font-size:.11in;font-weight:700;text-shadow:0 2px 4px rgba(0,0,0,.8)}
 .address{position:absolute;right:.35in;top:.22in;max-width:2.6in;font-size:.10in;font-weight:700;line-height:1.18;color:#000;text-align:right;background:#fff;padding:.07in .09in;border-radius:7px;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.18)}
+@media screen{html,body{height:auto;min-height:100%;width:auto;background:#e9edf0}.sheet{margin:18px auto;box-shadow:0 2px 12px #aab4ba}.print-controls{position:sticky;top:0;z-index:10;background:white;padding:12px;text-align:center;border-bottom:1px solid #ccd5dc;font-size:14px}.print-controls button{padding:8px 14px;margin:4px;cursor:pointer}.print-controls input{width:80px;padding:8px}.print-controls p{margin:6px 0}}
 @media print{
+  .print-controls{display:none!important}
   html,body,.sheet{width:612pt!important;height:792pt!important;margin:0!important;padding:0!important;border:0!important;overflow:hidden!important}
   .sheet{position:relative!important;break-inside:avoid!important}
   .postcard{position:absolute!important;left:0!important;width:612pt!important;height:396pt!important;margin:0!important;padding:0!important;border:0!important;break-inside:avoid!important}
-  .postcard:first-child{top:0!important}
-  .postcard:nth-child(2){top:396pt!important}
+  .postcard:first-child{top:var(--offset-y,0mm)!important}
+  .postcard:nth-child(2){top:calc(396pt + var(--offset-y,0mm))!important}
   .photo{width:100%!important;height:100%!important}
 }
 </style>
 </head>
 <body>
+<div class="print-controls"><b>Perforated cardstock alignment</b><p>Positive moves print DOWN; negative moves it UP. Measure how far the printed join is from the tear line.</p><label>Vertical adjustment (mm) <input id="alignY" type="number" min="-15" max="15" step="0.5" value="0"></label><button type="button" id="resetAlign">Reset</button><button type="button" id="printNow">Print postcards</button><p>Letter · Actual size / 100% · no margins · no headers or footers. Adjustment is saved on this browser.</p></div>
 <div class="sheet">
 {% for item in items %}
 {% set prop=item.p %}
@@ -1794,20 +1797,24 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 </div>
 <script>
 (function(){
-  const imgs=[...document.images];
-  let printed=false;
-  function doPrint(){if(printed)return;printed=true;setTimeout(()=>window.print(),250);}
-  if(!imgs.length)return doPrint();
-  let remaining=imgs.filter(i=>!i.complete).length;
-  if(remaining===0)return doPrint();
-  imgs.forEach(img=>{
-    if(!img.complete){
-      const done=()=>{remaining--;if(remaining<=0)doPrint();};
-      img.addEventListener('load',done,{once:true});
-      img.addEventListener('error',done,{once:true});
-    }
-  });
-  setTimeout(doPrint,5000);
+  const input=document.getElementById('alignY');
+  const key='rs-postcard-vertical-mm';
+  try{input.value=localStorage.getItem(key)||'0';}catch(e){}
+  function apply(){
+    const value=Math.max(-15,Math.min(15,Number(input.value)||0));
+    document.documentElement.style.setProperty('--offset-y',value+'mm');
+    try{localStorage.setItem(key,String(value));}catch(e){}
+  }
+  input.addEventListener('input',apply);
+  document.getElementById('resetAlign').onclick=()=>{input.value='0';apply();};
+  document.getElementById('printNow').onclick=async()=>{
+    apply();
+    const images=[...document.images];
+    await Promise.all(images.map(im=>im.decode().catch(()=>{})));
+    if(images.some(im=>!im.naturalWidth)){alert('One or more images could not load. Refresh before printing.');return;}
+    window.print();
+  };
+  apply();
 })();
 </script>
 </body>
