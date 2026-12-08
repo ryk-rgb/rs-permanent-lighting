@@ -1743,8 +1743,8 @@ def postcard(pid):
 html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-family:Arial,Helvetica,sans-serif;background:white}
 .sheet{width:612pt;height:792pt;position:relative;background:white;overflow:hidden}
 .postcard{width:612pt;height:396pt;position:absolute;left:0;overflow:hidden;background:#073d5b;color:white;margin:0;padding:0;border:0}
-.postcard:first-child{top:var(--offset-y,0mm)}
-.postcard:nth-child(2){top:calc(396pt + var(--offset-y,0mm))}
+.postcard:first-child{top:var(--offset-y,2mm)}
+.postcard:nth-child(2){top:calc(396pt + var(--offset-y,2mm))}
 .photo{position:absolute;inset:0;width:8.5in;height:5.5in;object-fit:cover;object-position:center center;display:block;background:#dfe7eb}
 .shade{position:absolute;inset:0;background:
   linear-gradient(90deg,rgba(0,34,54,.20) 0%,rgba(0,34,54,.10) 30%,rgba(0,0,0,0) 58%,rgba(0,0,0,.02) 100%),
@@ -1766,14 +1766,14 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
   html,body,.sheet{width:612pt!important;height:792pt!important;margin:0!important;padding:0!important;border:0!important;overflow:hidden!important}
   .sheet{position:relative!important;break-inside:avoid!important}
   .postcard{position:absolute!important;left:0!important;width:612pt!important;height:396pt!important;margin:0!important;padding:0!important;border:0!important;break-inside:avoid!important}
-  .postcard:first-child{top:var(--offset-y,0mm)!important}
-  .postcard:nth-child(2){top:calc(396pt + var(--offset-y,0mm))!important}
+  .postcard:first-child{top:var(--offset-y,2mm)!important}
+  .postcard:nth-child(2){top:calc(396pt + var(--offset-y,2mm))!important}
   .photo{width:100%!important;height:100%!important}
 }
 </style>
 </head>
 <body>
-<div class="print-controls"><b>Perforated cardstock alignment</b><p>Positive moves print DOWN; negative moves it UP. Measure how far the printed join is from the tear line.</p><label>Vertical adjustment (mm) <input id="alignY" type="number" min="-15" max="15" step="0.5" value="0"></label><button type="button" id="resetAlign">Reset</button><button type="button" id="printNow">Print postcards</button><p>Letter · Actual size / 100% · no margins · no headers or footers. Adjustment is saved on this browser.</p></div>
+<div class="print-controls"><b>Perforated cardstock alignment</b><p>Positive moves print DOWN; negative moves it UP. Measure how far the printed join is from the tear line.</p><label>Vertical adjustment (mm) <input id="alignY" type="number" min="-15" max="15" step="0.5" value="2"></label><button type="button" id="resetAlign">Reset</button><button type="button" id="printNow">Print postcards</button><p>Letter · Actual size / 100% · no margins · no headers or footers. Adjustment is saved on this browser.</p></div>
 <div class="sheet">
 {% for item in items %}
 {% set prop=item.p %}
@@ -1798,15 +1798,15 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 <script>
 (function(){
   const input=document.getElementById('alignY');
-  const key='rs-postcard-vertical-mm';
-  try{input.value=localStorage.getItem(key)||'0';}catch(e){}
+  const key='rs-postcard-vertical-mm-v2';
+  try{input.value=localStorage.getItem(key)||'2';}catch(e){}
   function apply(){
     const value=Math.max(-15,Math.min(15,Number(input.value)||0));
     document.documentElement.style.setProperty('--offset-y',value+'mm');
     try{localStorage.setItem(key,String(value));}catch(e){}
   }
   input.addEventListener('input',apply);
-  document.getElementById('resetAlign').onclick=()=>{input.value='0';apply();};
+  document.getElementById('resetAlign').onclick=()=>{input.value='2';apply();};
   document.getElementById('printNow').onclick=async()=>{
     apply();
     const images=[...document.images];
