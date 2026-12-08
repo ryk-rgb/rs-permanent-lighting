@@ -1099,7 +1099,7 @@ def import_past_clients():
             fields={str(x).strip().lower() for x in (reader.fieldnames or [])}
             if not {"name","address","city","state","zip"} <= fields:
                 raise ValueError("Required columns: name,address,city,state,zip.")
-            c=db(); cur=c.cursor(); added=0; skipped=0
+            c=db(); cur=c.cursor(); added=0; skipped=0; updated=0
             for rawrow in reader:
                 row={str(k).strip().lower():str(v or "").strip() for k,v in rawrow.items() if k is not None}
                 name,street,city,state,zip_code=(row.get(k,"") for k in ("name","address","city","state","zip"))
@@ -1108,13 +1108,21 @@ def import_past_clients():
                 if not all((name,street,city,state,zip_code)) or len(state)!=2 or len(zip_code)!=5 or not zip_code.isdigit():
                     skipped+=1; continue
                 cur.execute("SELECT id FROM properties WHERE campaign='past_clients' AND LOWER(address)=LOWER(%s) AND zip=%s AND LOWER(owner_name)=LOWER(%s) LIMIT 1",(street,zip_code,name))
-                if cur.fetchone():
-                    skipped+=1; continue
+                existing=cur.fetchone()
+                photo=row.get("photo url") or row.get("photo_url","")
+                listing=row.get("verified listing") or row.get("verified_listing","")
+                if existing:
+                    if allowed_candidate_url(photo):
+                        cur.execute("UPDATE properties SET image_source=%s,listing_url=CASE WHEN %s<>'' THEN %s ELSE listing_url END,photo_verify_note=%s WHERE id=%s AND original_image IS NULL AND mockup_image IS NULL",(photo,listing,listing,"Imported candidate; exterior and marketing rights not verified.",existing["id"]))
+                        updated+=cur.rowcount if DATABASE_URL else cur.cur.rowcount
+                    else:
+                        skipped+=1
+                    continue
                 cur.execute("INSERT INTO properties(address,city,state,zip,owner_name,token,campaign,image_source,listing_url,photo_verify_note) VALUES(%s,%s,%s,%s,%s,%s,'past_clients',%s,%s,%s)",(street,city,state,zip_code,name,secrets.token_urlsafe(18),row.get("photo url") or row.get("photo_url",""),row.get("verified listing") or row.get("verified_listing",""),row.get("photo status") or row.get("photo_status","")))
                 added+=1
             c.commit()
-            flash(f"Past clients imported: {added}; skipped invalid or duplicate rows: {skipped}. Add and verify authorized exterior photos before generating mockups.")
-            return redirect(url_for("dashboard",campaign="past_clients",auto_photos=1))
+            flash(f"Past clients imported: {added}; existing missing-photo records updated: {updated}; skipped rows: {skipped}. Add and verify authorized exterior photos before generating mockups.")
+            return redirect(url_for("dashboard",campaign="past_clients"))
         except Exception as e:
             if c: c.rollback()
             flash("Import failed: "+str(e))
@@ -1124,7 +1132,7 @@ def import_past_clients():
     <div class=card><h2>Import past RS Inspections clients</h2>
     <p>Upload a CSV with columns <b>name,address,city,state,zip</b>. Optional: Photo URL, Verified Listing, Photo Status.</p>
     <p>Use the inspected property address only if the client still lives there. Import only clients you may contact for marketing.</p>
-    <p>Photos are added separately after import; use only images you have permission to use for marketing.</p>
+    <p>Reimporting updates photo candidates for existing clients with missing images, preserving QR codes and existing mockups. Use only images you have permission to use for marketing.</p>
     <form method=post enctype=multipart/form-data><input type=file name=csv_file accept=".csv,text/csv" required><button class=green>Import past clients</button></form>
     <a href="/?campaign=past_clients">Back to past clients</a></div>""")
 
