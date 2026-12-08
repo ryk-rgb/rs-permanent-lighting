@@ -1300,6 +1300,62 @@ def media(pid,kind):
     if not r or r["data"] is None: return "Not found",404
     return Response(bytes(r["data"]),mimetype=r["mime"] or "image/jpeg")
 
+def allowed_candidate_url(value):
+    from urllib.parse import urlsplit
+    try:
+        u=urlsplit(value or "")
+        return u.scheme=="https" and u.hostname in ("photos.zillowstatic.com","ssl.cdn-redfin.com") and not u.username and not u.password and u.port in (None,443)
+    except ValueError:
+        return False
+
+def listing_candidates(p):
+    return [(i,u) for i,u in enumerate((p.get("image_source"),p.get("image_source_2"),p.get("image_source_3")),1) if allowed_candidate_url(u)]
+
+@app.post("/property/<int:pid>/select-photo/<int:number>")
+@auth_required
+def select_listing_photo(pid,number):
+    p=get_property(pid)
+    if not p: return "Not found",404
+    candidate=dict(listing_candidates(p)).get(number)
+    if not candidate:
+        flash("That listing photo is unavailable.")
+        return redirect(url_for("property_detail",pid=pid)+"#photo-candidates")
+    try:
+        from PIL import Image
+        with requests.get(candidate,headers={"User-Agent":"Mozilla/5.0"},timeout=(8,25),stream=True,allow_redirects=False) as r:
+            if r.status_code != 200:
+                raise ValueError("The listing provider did not return the photo. Open it and upload manually instead.")
+            data=bytearray()
+            for chunk in r.iter_content(65536):
+                data.extend(chunk)
+                if len(data)>15*1024*1024:
+                    raise ValueError("Photo exceeds 15 MB.")
+        with Image.open(io.BytesIO(data)) as im:
+            mime=Image.MIME.get(im.format)
+            if mime not in ("image/jpeg","image/png","image/webp"):
+                raise ValueError("Unsupported photo format.")
+            im.verify()
+        c=db(); cur=c.cursor()
+        try:
+            # Preserve all alternative URLs, including the previous first source.
+            urls=list(dict.fromkeys([candidate]+[u for _,u in listing_candidates(p)]))
+            urls=(urls+["","",""])[:3]
+            cur.execute("""UPDATE properties SET original_image=%s,original_mime=%s,
+                image_source=%s,image_source_2=%s,image_source_3=%s,
+                mockup_image=NULL,mockup_mime=NULL,image_license_ok=FALSE,
+                status='READY_FOR_MOCKUP',photo_verify_status='UNVERIFIED',photo_verify_note=''
+                WHERE id=%s""",(bytes(data),mime,*urls,pid))
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()
+        flash("Photo changed. Verify the new photo and generate a fresh mockup before approving.")
+    except Exception as e:
+        flash("Photo not changed: "+str(e))
+    return redirect(url_for("property_detail",pid=pid)+"#photo-candidates")
+
 @app.route("/property/<int:pid>",methods=["GET","POST"])
 @auth_required
 def property_detail(pid):
@@ -1344,14 +1400,22 @@ def property_detail(pid):
     <div class=two>
       <div class=card><h3>1. Real house photo</h3>
         {% if p.original_image %}<img class=thumb src="/media/{{p.id}}/original">{% else %}<p class=muted>No photo uploaded.</p>{% endif %}
-        {% if p.image_source %}
-        <div class=muted style="margin-top:8px">Zillow photo candidates:
-          <a href="{{p.image_source}}" target="_blank">1</a>
-          {% if p.image_source_2 %} · <a href="{{p.image_source_2}}" target="_blank">2</a>{% endif %}
-          {% if p.image_source_3 %} · <a href="{{p.image_source_3}}" target="_blank">3</a>{% endif %}
-          {% if p.listing_url %} · <a href="{{p.listing_url}}" target="_blank">Listing</a>{% endif %}
+        <div style="margin:14px 0" id="photo-candidates">
+          <h4 style="margin:0 0 8px">Choose a different listing photo</h4>
+          <p class=muted>Choose the front of the correct house. Changing the photo clears the old mockup and resets verification and approval.</p>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">
+          {% for number, candidate in candidates %}
+            <div style="border:1px solid #d9e3e8;border-radius:9px;padding:8px">
+              <a href="{{candidate}}" target="_blank" rel="noopener noreferrer"><img src="{{candidate}}" referrerpolicy="no-referrer" loading="lazy" alt="Photo {{number}}" style="width:100%;height:110px;object-fit:contain;background:#eef2f4"></a>
+              <b>Photo {{number}}</b>
+              {% if candidate==p.image_source and p.original_image %}<p class=muted>Current source</p>{% endif %}
+              <form method=post action="/property/{{p.id}}/select-photo/{{number}}" onsubmit="return confirm('Replace the current photo and clear its existing mockup?')"><button type=submit class=green style="font-size:12px;padding:8px;width:100%;margin-top:6px">Use This Photo</button></form>
+            </div>
+          {% else %}<p class=muted>No saved listing photo alternatives. You can upload a photo manually below.</p>{% endfor %}
+          </div>
+          {% if p.listing_url %}<p><a href="{{p.listing_url}}" target="_blank" rel="noopener noreferrer">Open property listing</a></p>{% endif %}
+          <a class="btn" href="/property/{{p.id}}/verify-photo">Verify Against Street View</a>
         </div>
-        {% endif %}
         <div style="margin:12px 0;padding:12px;border:1px solid #d9e3e8;border-radius:10px;background:#f8fafb">
           <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
             <b>Live Google Street View verification</b>
@@ -1392,7 +1456,7 @@ def property_detail(pid):
       </div>
     </div>
     """
-    return page(p["address"],body,p=p,public_url=public_url,price_per_ft=LIGHTING_PRICE_PER_FT,minimum_price=LIGHTING_MINIMUM_PRICE)
+    return page(p["address"],body,p=p,public_url=public_url,price_per_ft=LIGHTING_PRICE_PER_FT,minimum_price=LIGHTING_MINIMUM_PRICE,candidates=listing_candidates(p))
 
 
 @app.post("/property/<int:pid>/approve-mockup")
