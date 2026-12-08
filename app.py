@@ -76,6 +76,7 @@ def init_db():
       state TEXT NOT NULL DEFAULT 'NC',
       zip TEXT NOT NULL DEFAULT '28278',
       owner_name TEXT NOT NULL DEFAULT '',
+      campaign TEXT NOT NULL DEFAULT 'prospects',
       original_image BYTEA,
       original_mime TEXT,
       mockup_image BYTEA,
@@ -126,6 +127,12 @@ def init_db():
         cur.execute("ALTER TABLE properties ADD COLUMN IF NOT EXISTS listing_url TEXT NOT NULL DEFAULT ''")
     except Exception:
         pass
+    if DATABASE_URL:
+        cur.execute("ALTER TABLE properties ADD COLUMN IF NOT EXISTS campaign TEXT NOT NULL DEFAULT 'prospects'")
+    else:
+        cur.execute("PRAGMA table_info(properties)")
+        if not any(r["name"]=="campaign" for r in cur.fetchall()):
+            cur.execute("ALTER TABLE properties ADD COLUMN campaign TEXT NOT NULL DEFAULT 'prospects'")
     seed_enabled=os.environ.get("SEED_DEFAULT_PROPERTIES","").lower() in ("1","true","yes")
     seed_version=os.environ.get("CAMPAIGN_SEED_VERSION","").strip()
     current_version=""
@@ -142,8 +149,8 @@ def init_db():
 
     if seed_enabled and (is_empty or should_replace):
         if should_replace and not is_empty:
-            cur.execute("DELETE FROM leads")
-            cur.execute("DELETE FROM properties")
+            cur.execute("DELETE FROM leads WHERE property_id IN (SELECT id FROM properties WHERE campaign='prospects')")
+            cur.execute("DELETE FROM properties WHERE campaign='prospects'")
         for p in TARGET_PROPERTIES:
             photo_data=None
             photo_mime=None
@@ -202,7 +209,7 @@ def init_db():
                     continue
                 state=state_zip[0]
                 zip_code=state_zip[1][:5]
-                cur.execute("SELECT id FROM properties WHERE LOWER(address)=LOWER(%s) AND zip=%s LIMIT 1",(street,zip_code))
+                cur.execute("SELECT id FROM properties WHERE campaign='prospects' AND LOWER(address)=LOWER(%s) AND zip=%s LIMIT 1",(street,zip_code))
                 if cur.fetchone():
                     continue
 
@@ -637,12 +644,13 @@ def health():
 @app.get("/")
 @auth_required
 def dashboard():
+    campaign="past_clients" if request.args.get("campaign")=="past_clients" else "prospects"
     c=db(); cur=c.cursor()
-    cur.execute("SELECT id,address,city,state,zip,status,scans,mailed,quote_amount,token,photo_verify_status,(original_image IS NOT NULL) AS has_original,(mockup_image IS NOT NULL) AS has_mockup FROM properties WHERE id >= %s ORDER BY id",(ACTIVE_MIN_PROPERTY_ID,))
+    cur.execute("SELECT id,address,city,state,zip,owner_name,status,scans,mailed,quote_amount,token,photo_verify_status,(original_image IS NOT NULL) AS has_original,(mockup_image IS NOT NULL) AS has_mockup FROM properties WHERE id >= %s AND campaign=%s ORDER BY id",(ACTIVE_MIN_PROPERTY_ID,campaign))
     rows=cur.fetchall()
-    cur.execute("SELECT COUNT(*) n FROM leads"); leads=cur.fetchone()["n"]
+    cur.execute("SELECT COUNT(*) n FROM leads l JOIN properties p ON p.id=l.property_id WHERE p.campaign=%s",(campaign,)); leads=cur.fetchone()["n"]
     try:
-        cur.execute("SELECT COUNT(*) n FROM qr_scans WHERE submitted=FALSE")
+        cur.execute("SELECT COUNT(*) n FROM qr_scans q JOIN properties p ON p.id=q.property_id WHERE q.submitted=FALSE AND p.campaign=%s",(campaign,))
         scan_no_form=cur.fetchone()["n"]
     except Exception:
         scan_no_form=0
@@ -655,22 +663,23 @@ def dashboard():
       "scans":sum(r["scans"] for r in rows),"leads":leads,"scan_no_form":scan_no_form
     }
     body="""
+    <div class=card><a class="btn {% if campaign=='prospects' %}green{% endif %}" href="/?campaign=prospects">New prospects</a> <a class="btn {% if campaign=='past_clients' %}green{% endif %}" href="/?campaign=past_clients">Past clients</a></div>
     <div class="grid">
-      <a class="card stat" href="/list/all" style="text-decoration:none;color:inherit">Properties<strong>{{s.total}}</strong></a>
-      <a class="card stat" href="/list/photos" style="text-decoration:none;color:inherit">Photos<strong>{{s.photos}}</strong></a>
-      <a class="card stat" href="/list/mockups" style="text-decoration:none;color:inherit">Mockups<strong>{{s.mockups}}</strong></a>
-      <a class="card stat" href="/list/approved" style="text-decoration:none;color:inherit">Approved<strong>{{s.approved}}</strong></a>
-      <a class="card stat" href="/list/photo-issues" style="text-decoration:none;color:inherit;border:2px solid #e8b04b">Photo Issues<strong>{{s.photo_issues}}</strong><span class="muted">Unverified / review / wrong</span></a>
-      <a class="card stat" href="/scan-activity" style="text-decoration:none;color:inherit;border:2px solid #e8b04b">Scanned — No Form<strong>{{s.scan_no_form}}</strong><span class="muted">Potential interest</span></a>
-      <a class="card stat" href="/list/scans" style="text-decoration:none;color:inherit">QR scans<strong>{{s.scans}}</strong></a>
-      <a class="card stat" href="/leads" style="text-decoration:none;color:inherit">Leads<strong>{{s.leads}}</strong></a>
+      <a class="card stat" href="/list/all?campaign={{campaign}}" style="text-decoration:none;color:inherit">Properties<strong>{{s.total}}</strong></a>
+      <a class="card stat" href="/list/photos?campaign={{campaign}}" style="text-decoration:none;color:inherit">Photos<strong>{{s.photos}}</strong></a>
+      <a class="card stat" href="/list/mockups?campaign={{campaign}}" style="text-decoration:none;color:inherit">Mockups<strong>{{s.mockups}}</strong></a>
+      <a class="card stat" href="/list/approved?campaign={{campaign}}" style="text-decoration:none;color:inherit">Approved<strong>{{s.approved}}</strong></a>
+      <a class="card stat" href="/list/photo-issues?campaign={{campaign}}" style="text-decoration:none;color:inherit;border:2px solid #e8b04b">Photo Issues<strong>{{s.photo_issues}}</strong><span class="muted">Unverified / review / wrong</span></a>
+      <a class="card stat" href="/scan-activity?campaign={{campaign}}" style="text-decoration:none;color:inherit;border:2px solid #e8b04b">Scanned — No Form<strong>{{s.scan_no_form}}</strong><span class="muted">Potential interest</span></a>
+      <a class="card stat" href="/list/scans?campaign={{campaign}}" style="text-decoration:none;color:inherit">QR scans<strong>{{s.scans}}</strong></a>
+      <a class="card stat" href="/leads?campaign={{campaign}}" style="text-decoration:none;color:inherit">Leads<strong>{{s.leads}}</strong></a>
     </div>
     <div class="card"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
-      <h2 style="margin:0">Canopy MLS target list</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/list/photo-issues" style="background:#fff4d6;border:1px solid #efd27a;color:#825500">⚠ Review Problem Photos</a><button class="btn" id="bulkVerifyBtn" type="button" onclick="verifyAllPhotos()">Verify All Photos</button><button class="btn green" id="bulkMockupBtn" type="button" onclick="generateAllMockups()">Generate All Mockups</button><button class="btn green" type="button" onclick="printTwoSelected()">Print 2 Selected</button><a class="btn" href="/photo-queue">Needs photo queue</a><a class="btn" href="/import-csv">Import address + photos CSV</a><a class="btn green" href="/add">+ Add property</a></div>
+      <h2 style="margin:0">{{"Past RS Inspections clients" if campaign=="past_clients" else "New prospect campaign"}}</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/list/photo-issues?campaign={{campaign}}" style="background:#fff4d6;border:1px solid #efd27a;color:#825500">⚠ Review Problem Photos</a><button class="btn" id="bulkVerifyBtn" type="button" onclick="verifyAllPhotos()">Verify All Photos</button><button class="btn green" id="bulkMockupBtn" type="button" onclick="generateAllMockups()">Generate All Mockups</button><button class="btn green" type="button" onclick="printTwoSelected()">Print 2 Selected</button><a class="btn" href="/photo-queue?campaign={{campaign}}">Needs photo queue</a>{% if campaign=="past_clients" %}<a class="btn green" href="/import-past-clients">Import clients CSV</a>{% else %}<a class="btn" href="/import-csv">Import address + photos CSV</a><a class="btn green" href="/add">+ Add property</a>{% endif %}</div>
     </div></div>
     <div class="card" style="overflow:auto;padding:0"><table><thead><tr><th>Print</th><th>#</th><th>Property</th><th>Photo</th><th>Mockup</th><th>Status</th><th>Scans</th><th>Quote</th><th></th></tr></thead><tbody>
     {% for p in rows %}<tr><td><input type="checkbox" class="print-pick" value="{{p.id}}" style="width:18px;height:18px"></td><td>{{p.id}}</td><td>
-      <a href="/property/{{p.id}}"><b>{{p.address}}</b></a><br>
+      <a href="/property/{{p.id}}"><b>{{p.address}}</b></a><br>{% if p.owner_name %}<b>{{p.owner_name}}</b><br>{% endif %}
       <span class="muted">{{p.city}}, {{p.state}} {{p.zip}}</span>
       {% if p.has_original %}
         <div style="margin-top:7px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -752,14 +761,15 @@ def dashboard():
     }
     </script>
     """
-    return page("RS Permanent Lighting",body,s=stats,rows=rows)
+    return page("RS Permanent Lighting",body,s=stats,rows=rows,campaign=campaign)
 
 
 @app.get("/list/<kind>")
 @auth_required
 def property_list(kind):
     c=db(); cur=c.cursor()
-    where="id >= %s"; params=[ACTIVE_MIN_PROPERTY_ID]; title="Properties"
+    campaign="past_clients" if request.args.get("campaign")=="past_clients" else "prospects"
+    where="id >= %s AND campaign=%s"; params=[ACTIVE_MIN_PROPERTY_ID,campaign]; title="Properties"
     if kind=="photos":
         where += " AND original_image IS NOT NULL"; title="Properties with photos"
     elif kind=="mockups":
@@ -821,8 +831,9 @@ def scan_activity():
                               p.address,p.city,p.state,p.zip
                        FROM qr_scans q
                        JOIN properties p ON p.id=q.property_id
+                       WHERE p.campaign=%s
                        ORDER BY q.id DESC
-                       LIMIT 250""")
+                       LIMIT 250""",("past_clients" if request.args.get("campaign")=="past_clients" else "prospects",))
         rows=cur.fetchall()
     except Exception:
         rows=[]
@@ -870,7 +881,7 @@ def leads_page():
                           p.address,p.city,p.state,p.zip
                    FROM leads l
                    LEFT JOIN properties p ON p.id=l.property_id
-                   ORDER BY l.id DESC""")
+                   WHERE p.campaign=%s ORDER BY l.id DESC""",("past_clients" if request.args.get("campaign")=="past_clients" else "prospects",))
     rows=cur.fetchall(); c.close()
     body="""
     <div class=card>
@@ -919,8 +930,8 @@ def photo_queue():
     c=db(); cur=c.cursor()
     cur.execute("""SELECT id,address,city,state,zip,status,image_source
                    FROM properties
-                   WHERE original_image IS NULL AND id >= %s
-                   ORDER BY id""",(ACTIVE_MIN_PROPERTY_ID,))
+                   WHERE original_image IS NULL AND id >= %s AND campaign=%s
+                   ORDER BY id""",(ACTIVE_MIN_PROPERTY_ID,"past_clients" if request.args.get("campaign")=="past_clients" else "prospects"))
     rows=cur.fetchall(); c.close()
     body="""
     <div class="card">
@@ -1001,7 +1012,7 @@ def import_csv():
                             failed += 1
                             continue
                         mime=(r.headers.get("Content-Type") or "image/jpeg").split(";")[0]
-                        cur.execute("SELECT id FROM properties WHERE LOWER(address)=LOWER(%s) AND zip=%s AND id >= %s LIMIT 1",(street,zip_code,ACTIVE_MIN_PROPERTY_ID))
+                        cur.execute("SELECT id FROM properties WHERE campaign='prospects' AND LOWER(address)=LOWER(%s) AND zip=%s AND id >= %s LIMIT 1",(street,zip_code,ACTIVE_MIN_PROPERTY_ID))
                         existing=cur.fetchone()
                         source_note="Imported from approved address/photo CSV; marketing use permission confirmed by RS Permanent Lighting."
                         if existing:
@@ -1042,6 +1053,51 @@ def import_csv():
     """
     return page("Import CSV",body)
 
+
+@app.route("/import-past-clients",methods=["GET","POST"])
+@auth_required
+def import_past_clients():
+    if request.method=="POST":
+        f=request.files.get("csv_file")
+        if not f or not f.filename:
+            flash("Choose a CSV first.")
+            return redirect(url_for("import_past_clients"))
+        c=None
+        try:
+            raw=f.read(5*1024*1024+1)
+            if len(raw)>5*1024*1024: raise ValueError("CSV must be under 5 MB.")
+            reader=csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+            fields={str(x).strip().lower() for x in (reader.fieldnames or [])}
+            if not {"name","address","city","state","zip"} <= fields:
+                raise ValueError("Required columns: name,address,city,state,zip.")
+            c=db(); cur=c.cursor(); added=0; skipped=0
+            for rawrow in reader:
+                row={str(k).strip().lower():str(v or "").strip() for k,v in rawrow.items() if k is not None}
+                name,street,city,state,zip_code=(row.get(k,"") for k in ("name","address","city","state","zip"))
+                state=state.upper()
+                zip_code=zip_code[:5]
+                if not all((name,street,city,state,zip_code)) or len(state)!=2 or len(zip_code)!=5 or not zip_code.isdigit():
+                    skipped+=1; continue
+                cur.execute("SELECT id FROM properties WHERE campaign='past_clients' AND LOWER(address)=LOWER(%s) AND zip=%s AND LOWER(owner_name)=LOWER(%s) LIMIT 1",(street,zip_code,name))
+                if cur.fetchone():
+                    skipped+=1; continue
+                cur.execute("INSERT INTO properties(address,city,state,zip,owner_name,token,campaign,image_source,listing_url,photo_verify_note) VALUES(%s,%s,%s,%s,%s,%s,'past_clients',%s,%s,%s)",(street,city,state,zip_code,name,secrets.token_urlsafe(18),row.get("photo url",""),row.get("verified listing",""),row.get("photo status","")))
+                added+=1
+            c.commit()
+            flash(f"Past clients imported: {added}; skipped invalid or duplicate rows: {skipped}. Add and verify authorized exterior photos before generating mockups.")
+            return redirect(url_for("dashboard",campaign="past_clients"))
+        except Exception as e:
+            if c: c.rollback()
+            flash("Import failed: "+str(e))
+        finally:
+            if c: c.close()
+    return page("Import past clients","""
+    <div class=card><h2>Import past RS Inspections clients</h2>
+    <p>Upload a CSV with columns <b>name,address,city,state,zip</b>. Optional: Photo URL, Verified Listing, Photo Status.</p>
+    <p>Use the inspected property address only if the client still lives there. Import only clients you may contact for marketing.</p>
+    <p>Photos are added separately after import; use only images you have permission to use for marketing.</p>
+    <form method=post enctype=multipart/form-data><input type=file name=csv_file accept=".csv,text/csv" required><button class=green>Import past clients</button></form>
+    <a href="/?campaign=past_clients">Back to past clients</a></div>""")
 
 @app.route("/add",methods=["GET","POST"])
 @auth_required
@@ -1628,11 +1684,12 @@ form{margin-top:10px}input,textarea{width:100%;box-sizing:border-box;padding:13p
 <div class=hero><div class=wrap>
   <div class=brand>{{biz}}</div>
   <div class=eyebrow>PRICING REQUEST FOR {{p.address}}</div>
-  <h1>THIS IS <span class=green>YOUR HOME.</span></h1>
+  <h1>{% if p.campaign=="past_clients" %}WE INSPECTED YOUR HOME.<br><span class=green>NOW LET US LIGHT IT UP!</span>{% else %}THIS IS <span class=green>YOUR HOME.</span>{% endif %}</h1>
   <p>See what permanent architectural lighting could look like on your property — installed once and ready for every season.</p>
 </div></div>
 
 <main class=main>
+  {% if p.campaign=="past_clients" %}<div class="card offer"><h2>Exclusive past-client offer: $250 off installation</h2><p>Thank you for trusting RS Inspections. Your discount will be applied to your final installation quote.</p></div>{% endif %}
   <div class=card>
     {% if p.mockup_image or p.original_image %}
       <img class=house src="/media/{{p.id}}/{{kind}}" alt="Lighting visualization for {{p.address}}">
@@ -1789,8 +1846,8 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
   {% endif %}
   <div class="shade"></div>
   <div class="brand">RS PERMANENT LIGHTING</div>
-  <div class="headline">YES — THAT'S<br><span>YOUR</span> HOUSE.</div>
-  <div class="sub">See what permanent lighting could look like on your home.</div>
+  <div class="headline">{% if prop.campaign=="past_clients" %}<span style="font-size:.29in;color:white">WE INSPECTED YOUR HOME.</span><br><span style="font-size:.35in">NOW LET US LIGHT IT UP!</span>{% else %}YES — THAT'S<br><span>YOUR</span> HOUSE.{% endif %}</div>
+  <div class="sub">{% if prop.campaign=="past_clients" %}Thank you for trusting RS Inspections. Enjoy an exclusive <b>$250 OFF</b> your permanent lighting installation.{% else %}See what permanent lighting could look like on your home.{% endif %}</div>
   <div class="benefit">Elegant year-round lighting for holidays, game days, special occasions, and everyday curb appeal.</div>
   <div class="contact">Call or Text {{phone}}</div>
   <div class="qrbox">
@@ -1800,7 +1857,7 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
   </div>
   <div class="mail-panel">
     <div class="stamp">PLACE<br>STAMP HERE</div>
-    <div class="address">CURRENT RESIDENT<br>{{prop.address}}<br>{{prop.city}}, {{prop.state}} {{prop.zip}}</div>
+    <div class="address">{{prop.owner_name if prop.campaign=="past_clients" and prop.owner_name else "CURRENT RESIDENT"}}<br>{{prop.address}}<br>{{prop.city}}, {{prop.state}} {{prop.zip}}</div>
   </div>
 </section>
 {% endfor %}
