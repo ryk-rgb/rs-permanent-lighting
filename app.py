@@ -1746,6 +1746,7 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 .postcard:first-child{top:var(--offset-y,2mm)}
 .postcard:nth-child(2){top:calc(396pt + var(--offset-y,2mm))}
 .sheet::after{content:"";position:absolute;left:0;right:0;top:calc(396pt + var(--offset-y,2mm) - 3mm);height:6mm;background:#fff;z-index:20;pointer-events:none}
+.sheet::before{content:"";position:absolute;left:.18in;right:.18in;top:calc(396pt + var(--offset-y,2mm));border-top:.5pt dashed #888;z-index:21;pointer-events:none}
 .marketing{position:absolute;left:0;top:0;bottom:0;width:5.5in;overflow:hidden;background:#073d5b}
 .photo{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center center;display:block;background:#073d5b}
 .shade{position:absolute;inset:0;background:
