@@ -663,7 +663,7 @@ def dashboard():
       "scans":sum(r["scans"] for r in rows),"leads":leads,"scan_no_form":scan_no_form
     }
     body="""
-    <div class=card><a class="btn {% if campaign=='prospects' %}green{% endif %}" href="/?campaign=prospects">New prospects</a> <a class="btn {% if campaign=='past_clients' %}green{% endif %}" href="/?campaign=past_clients">Past clients</a></div>
+    <div class=card><a class="btn {% if campaign=='prospects' %}green{% endif %}" href="/?campaign=prospects">New prospects</a> <a class="btn {% if campaign=='past_clients' %}green{% endif %}" href="/?campaign=past_clients">Past clients</a> <a class="btn" href="/inspection-prospects">Inspection Prospects</a></div>
     <div class="grid">
       <a class="card stat" href="/list/all?campaign={{campaign}}" style="text-decoration:none;color:inherit">Properties<strong>{{s.total}}</strong></a>
       <a class="card stat" href="/list/photos?campaign={{campaign}}" style="text-decoration:none;color:inherit">Photos<strong>{{s.photos}}</strong></a>
@@ -2063,6 +2063,97 @@ html,body{margin:0!important;padding:0!important;width:8.5in;height:11in;font-fa
 </body>
 </html>
 """,items=items,phone=BUSINESS_PHONE)
+
+
+# Separate inspection campaign: no lighting property records or photo workflows.
+def inspection_db():
+    c=db(); cur=c.cursor()
+    cur.execute("""CREATE TABLE IF NOT EXISTS inspection_prospects(
+        id SERIAL PRIMARY KEY, address TEXT NOT NULL, city TEXT NOT NULL,
+        state TEXT NOT NULL, zip TEXT NOT NULL, owner_name TEXT NOT NULL DEFAULT '',
+        address_key TEXT UNIQUE NOT NULL, mailed BOOLEAN NOT NULL DEFAULT FALSE
+    )""")
+    c.commit()
+    return c,cur
+
+@app.route("/inspection-prospects",methods=["GET","POST"])
+@auth_required
+def inspection_prospects():
+    c,cur=inspection_db()
+    if request.method=="POST":
+        added=skipped=0
+        try:
+            for f in request.files.getlist("files"):
+                if not f.filename.lower().endswith(".csv"): skipped+=1; continue
+                data=f.read(5000001)
+                if len(data)>5000000: raise ValueError("CSV too large")
+                for raw in csv.DictReader(io.StringIO(data.decode("utf-8-sig"))):
+                    row={str(k).strip().lower().replace(" ","_"):str(v or "").strip() for k,v in raw.items() if k}
+                    street=row.get("address") or row.get("property_address") or row.get("street_address") or row.get("site_address") or ""
+                    city=row.get("city") or row.get("property_city") or ""
+                    state=row.get("state") or "NC"
+                    zipcode=row.get("zip") or row.get("zip_code") or row.get("zipcode") or row.get("postal_code") or ""
+                    parts=[x.strip() for x in street.split(",")]
+                    if len(parts)>=3:
+                        street=parts[0]; city=city or parts[-2]
+                        tail=parts[-1].split()
+                        if len(tail)>=2: state=tail[0]; zipcode=zipcode or tail[1]
+                    if not street or not city or not zipcode: skipped+=1; continue
+                    key=" ".join((street+" "+city+" "+state+" "+zipcode).lower().split())
+                    cur.execute("SELECT id FROM inspection_prospects WHERE address_key=%s",(key,))
+                    if cur.fetchone(): skipped+=1; continue
+                    cur.execute("INSERT INTO inspection_prospects(address,city,state,zip,owner_name,address_key) VALUES(%s,%s,%s,%s,%s,%s)",(street,city,state,zipcode,row.get("owner_name") or row.get("name") or "",key))
+                    added+=1
+            c.commit(); flash(f"Imported {added}; skipped {skipped} duplicates, incomplete rows or unsupported files.")
+        except Exception:
+            c.rollback(); flash("Import failed; no rows from this upload were saved. Check CSV encoding and headings.")
+        finally: c.close()
+        return redirect(url_for("inspection_prospects"))
+    cur.execute("SELECT * FROM inspection_prospects ORDER BY id")
+    rows=cur.fetchall(); c.close()
+    return page("Inspection Prospects", """
+    <div class=card><a class=btn href="/?campaign=prospects">New prospects</a> <a class=btn href="/?campaign=past_clients">Past clients</a> <a class="btn green" href="/inspection-prospects">Inspection Prospects</a></div>
+    <div class=grid><div class="card stat">Imported<strong>{{rows|length}}</strong></div><div class="card stat">Ready to print<strong>{{rows|rejectattr('mailed')|list|length}}</strong></div><div class="card stat">Mailed<strong>{{rows|selectattr('mailed')|list|length}}</strong></div></div>
+    <div class=card><h2>RS Inspections | 11-month warranty</h2><p>Upload CSV files without house photos. Lighting campaigns are separate.</p>
+    <form method=post enctype="multipart/form-data"><label>Choose CSV files</label><input type=file name=files accept=".csv" multiple><label>Or choose a folder of CSV files</label><input type=file name=files webkitdirectory multiple><button>Import clients</button></form>
+    <p class=muted>Columns: address, city, state, zip, owner_name (optional). Full comma-separated addresses are accepted.</p><a class=btn href="/inspection-print?sample=1" target="_blank">Preview sample postcard</a></div>
+    <div class=card style="overflow:auto"><button type=button onclick="printSelected()">Print selected</button><button type=button onclick="document.querySelectorAll('.pick').forEach(x=>x.checked=true)">Select all</button><table><thead><tr><th>Select</th><th>Recipient</th><th>Address</th><th>Status</th><th>Actions</th></tr></thead><tbody>{% for p in rows %}<tr><td><input style="width:auto" type=checkbox class=pick value="{{p.id}}"></td><td>{{p.owner_name or 'Current Resident'}}</td><td>{{p.address}}, {{p.city}}, {{p.state}} {{p.zip}}</td><td>{{'Mailed' if p.mailed else 'Ready'}}</td><td><form method=post action="/inspection-prospects/{{p.id}}/mailed"><button>{{'Mark unmailed' if p.mailed else 'Mark mailed'}}</button></form></td></tr>{% endfor %}</tbody></table></div>
+    <script>function printSelected(){const ids=[...document.querySelectorAll('.pick:checked')].map(x=>x.value);if(!ids.length){alert('Select addresses first.');return;}const f=document.createElement('form');f.method='POST';f.action='/inspection-print';f.target='_blank';const x=document.createElement('input');x.name='ids';x.value=ids.join(',');f.appendChild(x);document.body.appendChild(f);f.submit();f.remove();}</script>
+    """,rows=rows)
+
+@app.post("/inspection-prospects/<int:pid>/mailed")
+@auth_required
+def inspection_mailed(pid):
+    c,cur=inspection_db()
+    cur.execute("UPDATE inspection_prospects SET mailed=NOT mailed WHERE id=%s",(pid,))
+    c.commit(); c.close()
+    return redirect(url_for("inspection_prospects"))
+
+@app.get("/inspection-qr.png")
+def inspection_qr():
+    out=io.BytesIO(); qrcode.make("https://rsinspections.us").save(out,format="PNG")
+    return Response(out.getvalue(),mimetype="image/png")
+
+@app.route("/inspection-print",methods=["GET","POST"])
+@auth_required
+def inspection_print():
+    if request.args.get("sample")=="1":
+        rows=[dict(owner_name="CURRENT RESIDENT",address="1234 SAMPLE STREET",city="CHARLOTTE",state="NC",zip="28278")]*2
+    else:
+        ids=[int(x) for x in request.form.get("ids","").split(",") if x.isdigit()][:5000]
+        if not ids: return "No selected addresses",400
+        c,cur=inspection_db(); rows=[]
+        for pid in dict.fromkeys(ids):
+            cur.execute("SELECT * FROM inspection_prospects WHERE id=%s",(pid,))
+            row=cur.fetchone()
+            if row: rows.append(row)
+        c.close()
+    return render_template_string("""<!doctype html><html><head><meta charset=utf-8><title>RS Inspections postcards</title><style>
+    @page{size:letter portrait;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,sans-serif;background:#e9edf0}.sheet{width:8.5in;height:11in;position:relative;background:white;margin:16px auto;overflow:hidden;break-after:page}.sheet:last-child{break-after:auto}.postcard{position:absolute;left:0;width:8.5in;height:5.5in;display:flex;overflow:hidden}.postcard:first-child{top:var(--offset,2mm)}.postcard:nth-child(2){top:calc(5.5in + var(--offset,2mm))}.sheet:after{content:"";position:absolute;top:calc(5.5in + var(--offset,2mm));left:0;right:0;border-top:1px dashed #888;z-index:2}.ad{width:5.5in;padding:.27in .28in;background:linear-gradient(140deg,#fff 22%,#e1f0f7 68%,#b7d9e8);color:#073d5b;position:relative;overflow:hidden}.mail{width:3in;background:#fff;position:relative;color:#111}.stamp{position:absolute;right:.3in;top:.3in;width:1.25in;height:1.25in;border:1px solid #999;display:grid;place-items:center;text-align:center;font-size:10pt;color:#666}.address{position:absolute;left:.2in;right:.2in;bottom:.95in;font-size:12pt;line-height:1.4;overflow-wrap:break-word}.brand{font-weight:900;font-size:18pt;color:#075b8d;border-top:5px solid #96be32;display:inline-block;padding-top:4px}.headline{font-size:29pt;line-height:1.04;font-weight:900;margin:.18in 0 .1in}.headline span{display:inline-block;background:#709b32;color:white;padding:3px 8px}.sub{font-weight:bold;font-size:14pt;max-width:4.6in}.benefits{font-size:12pt;line-height:1.5;margin:.2in 0;width:3.5in}.qr{position:absolute;right:.25in;bottom:.8in;width:1.25in;text-align:center;font-size:9pt;font-weight:bold;background:#fff;border:2px solid #96be32;padding:5px;border-radius:8px}.qr img{width:1.05in;display:block;margin:auto}.footer{position:absolute;bottom:0;left:0;right:0;background:#073d5b;color:white;border-top:5px solid #96be32;padding:.16in .25in .22in;font-weight:bold;font-size:12pt}.controls{position:sticky;top:0;background:white;padding:12px;text-align:center;z-index:5}.controls input{width:65px}@media print{body{background:white}.controls{display:none}.sheet{margin:0}}
+    </style></head><body><div class=controls>Letter / actual size / no margins / no headers or footers. Vertical adjustment (mm) <input id=align type=number min=-15 max=15 step=.5 value=2><button onclick="window.print()">Print postcards</button></div>
+    {% for batch in rows|batch(2) %}<div class=sheet>{% for p in batch %}<section class=postcard><div class=ad><div class=brand>RS INSPECTIONS</div><div class=headline>11-MONTH<br>WARRANTY<br><span>INSPECTION</span></div><div class=sub>Catch issues before your builder warranty expires.</div><div class=benefits>✓ Protect your investment<br>✓ Identify repair items early<br>✓ Independent, professional inspection</div><div class=qr><img src="/inspection-qr.png" alt="Booking QR">Scan to book</div><div class=footer>Call or text 704-621-6399 &nbsp; | &nbsp; rsinspections.us</div></div><div class=mail><div class=stamp>PLACE<br>STAMP HERE</div><div class=address>{{p.owner_name or 'CURRENT RESIDENT'}}<br>{{p.address}}<br>{{p.city}}, {{p.state}} {{p.zip}}</div></div></section>{% endfor %}</div>{% endfor %}
+    <script>const a=document.getElementById('align');try{a.value=localStorage.getItem('rs-inspection-align')||'2'}catch(e){}function apply(){const v=Math.max(-15,Math.min(15,Number(a.value)||0));document.documentElement.style.setProperty('--offset',v+'mm');try{localStorage.setItem('rs-inspection-align',v)}catch(e){}}a.oninput=apply;apply();</script></body></html>""",rows=rows)
+
 
 
 with app.app_context():
