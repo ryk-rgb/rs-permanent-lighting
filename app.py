@@ -2110,16 +2110,16 @@ def inspection_prospects():
         finally: c.close()
         return redirect(url_for("inspection_prospects"))
     cur.execute("SELECT * FROM inspection_prospects ORDER BY id")
-    rows=cur.fetchall(); c.close()
+    rows=cur.fetchall(); cur.execute("SELECT key FROM app_meta WHERE key=%s",("inspection_artwork_jpg_v1",)); has_artwork=bool(cur.fetchone()); c.close()
     return page("Inspection Prospects", """
     <div class=card><a class=btn href="/?campaign=prospects">New prospects</a> <a class=btn href="/?campaign=past_clients">Past clients</a> <a class="btn green" href="/inspection-prospects">Inspection Prospects</a></div>
     <div class=grid><div class="card stat">Imported<strong>{{rows|length}}</strong></div><div class="card stat">Ready to print<strong>{{rows|rejectattr('mailed')|list|length}}</strong></div><div class="card stat">Mailed<strong>{{rows|selectattr('mailed')|list|length}}</strong></div></div>
     <div class=card><h2>RS Inspections | 11-month warranty</h2><p>Upload CSV files without house photos. Lighting campaigns are separate.</p>
     <form method=post enctype="multipart/form-data"><label>Choose CSV files</label><input type=file name=files accept=".csv" multiple><label>Or choose a folder of CSV files</label><input type=file name=files webkitdirectory multiple><button>Import clients</button></form>
     <p class=muted>Columns: address, city, state, zip, owner_name (optional). Full comma-separated addresses are accepted.</p><a class=btn href="/inspection-print?sample=1" target="_blank">Preview sample postcard</a></div>
-    <div class=card style="overflow:auto"><button type=button onclick="printSelected()">Print selected</button><button type=button onclick="document.querySelectorAll('.pick').forEach(x=>x.checked=true)">Select all</button><table><thead><tr><th>Select</th><th>Recipient</th><th>Address</th><th>Status</th><th>Actions</th></tr></thead><tbody>{% for p in rows %}<tr><td><input style="width:auto" type=checkbox class=pick value="{{p.id}}"></td><td>{{p.owner_name or 'Current Resident'}}</td><td>{{p.address}}, {{p.city}}, {{p.state}} {{p.zip}}</td><td>{{'Mailed' if p.mailed else 'Ready'}}</td><td><form method=post action="/inspection-prospects/{{p.id}}/mailed"><button>{{'Mark unmailed' if p.mailed else 'Mark mailed'}}</button></form></td></tr>{% endfor %}</tbody></table></div>
+    <div class=card><h2>Inspection postcard artwork</h2><p>{{'Custom artwork active' if has_artwork else 'Upload the prepared postcard JPG once to use it for all inspection clients.'}}</p>{% if has_artwork %}<img src="/inspection-artwork.jpg" style="max-width:200px;width:100%" alt="Current artwork">{% endif %}<form method=post action="/inspection-artwork" enctype="multipart/form-data"><input type=file name=artwork accept="image/jpeg" required><button>Save postcard artwork</button></form></div><div class=card style="overflow:auto"><button type=button onclick="printSelected()">Print selected</button><button type=button onclick="document.querySelectorAll('.pick').forEach(x=>x.checked=true)">Select all</button><table><thead><tr><th>Select</th><th>Recipient</th><th>Address</th><th>Status</th><th>Actions</th></tr></thead><tbody>{% for p in rows %}<tr><td><input style="width:auto" type=checkbox class=pick value="{{p.id}}"></td><td>{{p.owner_name or 'Current Resident'}}</td><td>{{p.address}}, {{p.city}}, {{p.state}} {{p.zip}}</td><td>{{'Mailed' if p.mailed else 'Ready'}}</td><td><form method=post action="/inspection-prospects/{{p.id}}/mailed"><button>{{'Mark unmailed' if p.mailed else 'Mark mailed'}}</button></form></td></tr>{% endfor %}</tbody></table></div>
     <script>function printSelected(){const ids=[...document.querySelectorAll('.pick:checked')].map(x=>x.value);if(!ids.length){alert('Select addresses first.');return;}const f=document.createElement('form');f.method='POST';f.action='/inspection-print';f.target='_blank';const x=document.createElement('input');x.name='ids';x.value=ids.join(',');f.appendChild(x);document.body.appendChild(f);f.submit();f.remove();}</script>
-    """,rows=rows)
+    """,rows=rows,has_artwork=has_artwork)
 
 @app.post("/inspection-prospects/<int:pid>/mailed")
 @auth_required
@@ -2128,6 +2128,31 @@ def inspection_mailed(pid):
     cur.execute("UPDATE inspection_prospects SET mailed=NOT mailed WHERE id=%s",(pid,))
     c.commit(); c.close()
     return redirect(url_for("inspection_prospects"))
+
+
+@app.post("/inspection-artwork")
+@auth_required
+def inspection_artwork_upload():
+    f=request.files.get("artwork")
+    data=f.read(5000001) if f else b""
+    if not data.startswith(b"\xff\xd8\xff") or len(data)>5000000:
+        flash("Choose the prepared JPG artwork (maximum 5 MB).")
+        return redirect(url_for("inspection_prospects"))
+    c=db(); cur=c.cursor()
+    cur.execute("DELETE FROM app_meta WHERE key=%s",("inspection_artwork_jpg_v1",))
+    cur.execute("INSERT INTO app_meta(key,value) VALUES(%s,%s)",("inspection_artwork_jpg_v1",base64.b64encode(data).decode("ascii")))
+    c.commit(); c.close()
+    flash("Inspection postcard artwork saved.")
+    return redirect(url_for("inspection_prospects"))
+
+@app.get("/inspection-artwork.jpg")
+@auth_required
+def inspection_artwork_image():
+    c=db(); cur=c.cursor()
+    cur.execute("SELECT value FROM app_meta WHERE key=%s",("inspection_artwork_jpg_v1",))
+    row=cur.fetchone(); c.close()
+    if not row: return "No artwork uploaded",404
+    return Response(base64.b64decode(row["value"]),mimetype="image/jpeg",headers={"Cache-Control":"no-store"})
 
 @app.get("/inspection-qr.png")
 def inspection_qr():
@@ -2148,11 +2173,12 @@ def inspection_print():
             row=cur.fetchone()
             if row: rows.append(row)
         c.close()
+    c=db(); cur=c.cursor(); cur.execute("SELECT key FROM app_meta WHERE key=%s",("inspection_artwork_jpg_v1",)); has_artwork=bool(cur.fetchone()); c.close()
     return render_template_string("""<!doctype html><html><head><meta charset=utf-8><title>RS Inspections postcards</title><style>
     @page{size:letter portrait;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-family:Arial,sans-serif;background:#e9edf0}.sheet{width:8.5in;height:11in;position:relative;background:white;margin:16px auto;overflow:hidden;break-after:page}.sheet:last-child{break-after:auto}.postcard{position:absolute;left:0;width:8.5in;height:5.5in;display:flex;overflow:hidden}.postcard:first-child{top:var(--offset,2mm)}.postcard:nth-child(2){top:calc(5.5in + var(--offset,2mm))}.sheet:after{content:"";position:absolute;top:calc(5.5in + var(--offset,2mm));left:0;right:0;border-top:1px dashed #888;z-index:2}.ad{width:5.5in;padding:.27in .28in;background:linear-gradient(140deg,#fff 22%,#e1f0f7 68%,#b7d9e8);color:#073d5b;position:relative;overflow:hidden}.mail{width:3in;background:#fff;position:relative;color:#111}.stamp{position:absolute;right:.3in;top:.3in;width:1.25in;height:1.25in;border:1px solid #999;display:grid;place-items:center;text-align:center;font-size:10pt;color:#666}.address{position:absolute;left:.2in;right:.2in;bottom:.95in;font-size:12pt;line-height:1.4;overflow-wrap:break-word}.brand{font-weight:900;font-size:18pt;color:#075b8d;border-top:5px solid #96be32;display:inline-block;padding-top:4px}.headline{font-size:29pt;line-height:1.04;font-weight:900;margin:.18in 0 .1in}.headline span{display:inline-block;background:#709b32;color:white;padding:3px 8px}.sub{font-weight:bold;font-size:14pt;max-width:4.6in}.benefits{font-size:12pt;line-height:1.5;margin:.2in 0;width:3.5in}.qr{position:absolute;right:.25in;bottom:.8in;width:1.25in;text-align:center;font-size:9pt;font-weight:bold;background:#fff;border:2px solid #96be32;padding:5px;border-radius:8px}.qr img{width:1.05in;display:block;margin:auto}.footer{position:absolute;bottom:0;left:0;right:0;background:#073d5b;color:white;border-top:5px solid #96be32;padding:.16in .25in .22in;font-weight:bold;font-size:12pt}.controls{position:sticky;top:0;background:white;padding:12px;text-align:center;z-index:5}.controls input{width:65px}@media print{body{background:white}.controls{display:none}.sheet{margin:0}}
     </style></head><body><div class=controls>Letter / actual size / no margins / no headers or footers. Vertical adjustment (mm) <input id=align type=number min=-15 max=15 step=.5 value=2><button onclick="window.print()">Print postcards</button></div>
-    {% for batch in rows|batch(2) %}<div class=sheet>{% for p in batch %}<section class=postcard><div class=ad><div class=brand>RS INSPECTIONS</div><div class=headline>11-MONTH<br>WARRANTY<br><span>INSPECTION</span></div><div class=sub>Catch issues before your builder warranty expires.</div><div class=benefits>✓ Protect your investment<br>✓ Identify repair items early<br>✓ Independent, professional inspection</div><div class=qr><img src="/inspection-qr.png" alt="Booking QR">Scan to book</div><div class=footer>Call or text 704-621-6399 &nbsp; | &nbsp; rsinspections.us</div></div><div class=mail><div class=stamp>PLACE<br>STAMP HERE</div><div class=address>{{p.owner_name or 'CURRENT RESIDENT'}}<br>{{p.address}}<br>{{p.city}}, {{p.state}} {{p.zip}}</div></div></section>{% endfor %}</div>{% endfor %}
-    <script>const a=document.getElementById('align');try{a.value=localStorage.getItem('rs-inspection-align')||'2'}catch(e){}function apply(){const v=Math.max(-15,Math.min(15,Number(a.value)||0));document.documentElement.style.setProperty('--offset',v+'mm');try{localStorage.setItem('rs-inspection-align',v)}catch(e){}}a.oninput=apply;apply();</script></body></html>""",rows=rows)
+    {% for batch in rows|batch(2) %}<div class=sheet>{% for p in batch %}<section class=postcard><div class=ad>{% if has_artwork %}<img src="/inspection-artwork.jpg" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill" alt="Inspection postcard">{% else %}<div class=brand>RS INSPECTIONS</div><div class=headline>11-MONTH<br>WARRANTY<br><span>INSPECTION</span></div><div class=sub>Catch issues before your builder warranty expires.</div><div class=benefits>✓ Protect your investment<br>✓ Identify repair items early<br>✓ Independent, professional inspection</div><div class=qr><img src="/inspection-qr.png" alt="Booking QR">Scan to book</div><div class=footer>Call or text 704-621-6399 &nbsp; | &nbsp; rsinspections.us</div>{% endif %}</div><div class=mail><div class=stamp>PLACE<br>STAMP HERE</div><div class=address>{{p.owner_name or 'CURRENT RESIDENT'}}<br>{{p.address}}<br>{{p.city}}, {{p.state}} {{p.zip}}</div></div></section>{% endfor %}</div>{% endfor %}
+    <script>const a=document.getElementById('align');try{a.value=localStorage.getItem('rs-inspection-align')||'2'}catch(e){}function apply(){const v=Math.max(-15,Math.min(15,Number(a.value)||0));document.documentElement.style.setProperty('--offset',v+'mm');try{localStorage.setItem('rs-inspection-align',v)}catch(e){}}a.oninput=apply;apply();</script></body></html>""",rows=rows,has_artwork=has_artwork)
 
 
 
